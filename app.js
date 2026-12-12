@@ -215,6 +215,7 @@ function createObject(data) {
     color: data.color || DEFAULT_COLOR,
     seg,
   };
+  mesh.visible = data.visible !== false;
   nextId = Math.max(nextId, mesh.userData.id + 1);
   if (data.p) mesh.position.fromArray(data.p); else mesh.position.set(0, 0, info.h);
   if (data.q) mesh.quaternion.fromArray(data.q);
@@ -222,6 +223,7 @@ function createObject(data) {
   applyStyle(mesh);
   scene.add(mesh);
   objects.push(mesh);
+  renderList();
   return mesh;
 }
 
@@ -240,13 +242,14 @@ function removeObject(mesh) {
   mesh.geometry.dispose();
   mesh.material.dispose();
   objects.splice(objects.indexOf(mesh), 1);
+  renderList();
 }
 
 function serialize(mesh) {
   const u = mesh.userData;
   const r = (a) => a.map((v) => +v.toFixed(6));
   return {
-    id: u.id, type: u.type, name: u.name, color: u.color, seg: u.seg,
+    id: u.id, type: u.type, name: u.name, color: u.color, seg: u.seg, visible: mesh.visible,
     p: r(mesh.position.toArray()), q: r(mesh.quaternion.toArray()), s: r(mesh.scale.toArray()),
   };
 }
@@ -342,6 +345,7 @@ function select(mesh) {
   }
   updatePanel();
   updateButtons();
+  renderList();
 }
 
 const raycaster = new THREE.Raycaster();
@@ -365,7 +369,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   if (moved > 8 || !quick) return;
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  const hit = raycaster.intersectObjects(objects, false)[0];
+  const hit = raycaster.intersectObjects(objects.filter((o) => o.visible), false)[0];
   select(hit ? hit.object : null);
 });
 renderer.domElement.addEventListener('pointercancel', (e) => { activePointers.delete(e.pointerId); tap = null; });
@@ -447,7 +451,7 @@ function deleteSelected() {
 function focusView() {
   const box = new THREE.Box3();
   if (selected) box.setFromObject(selected);
-  else objects.forEach((o) => box.expandByObject(o));
+  else objects.filter((o) => o.visible).forEach((o) => box.expandByObject(o));
   if (box.isEmpty()) box.set(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(1, 1, 1));
   const center = box.getCenter(new THREE.Vector3());
   const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 0.25);
@@ -547,6 +551,7 @@ $('#pName').addEventListener('change', (e) => {
   if (!selected) return;
   selected.userData.name = e.target.value.trim() || selected.userData.name;
   updatePanel();
+  renderList();
   commit();
 });
 $('#pName').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
@@ -570,6 +575,43 @@ $('#pSeg').addEventListener('change', (e) => {
   commit();
 });
 $('#pSeg').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+
+// ---------------------------------------------------------------------------
+// Lista de objetos (tocar el nombre selecciona, el ojo oculta / muestra)
+// ---------------------------------------------------------------------------
+
+const EYE_OPEN = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_CLOSED = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+const TYPE_ICON = { cubo: '▣', plano: '▭', cilindro: '⌭', cono: '△', esfera: '◯' };
+
+function renderList() {
+  const list = document.querySelector('#objList');
+  if (!list) return;
+  document.querySelector('#objCount').textContent = objects.length;
+  list.innerHTML = '';
+  for (const o of objects) {
+    const row = document.createElement('div');
+    row.className = 'obj' + (o === selected ? ' sel' : '') + (o.visible ? '' : ' off');
+    const name = document.createElement('button');
+    name.className = 'objName';
+    name.innerHTML = `<i>${TYPE_ICON[o.userData.type]}</i><span></span>`;
+    name.querySelector('span').textContent = o.userData.name;
+    name.addEventListener('click', () => select(o === selected ? null : o));
+    const eye = document.createElement('button');
+    eye.className = 'eye';
+    eye.title = o.visible ? 'Ocultar' : 'Mostrar';
+    eye.innerHTML = o.visible ? EYE_OPEN : EYE_CLOSED;
+    eye.addEventListener('click', () => {
+      o.visible = !o.visible;
+      if (!o.visible && o === selected) select(null);
+      renderList();
+      commit();
+    });
+    row.append(name, eye);
+    list.appendChild(row);
+  }
+  if (!objects.length) list.innerHTML = '<div class="hint">Todavía no hay objetos.</div>';
+}
 
 // ---------------------------------------------------------------------------
 // Interfaz

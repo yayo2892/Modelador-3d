@@ -149,3 +149,18 @@ input:disabled { opacity: 0.35; }
   padding: 8px 16px; font-size: 14px; opacity: 0; transition: opacity 0.15s; pointer-events: none;
 }
 #snapBadge.show { opacity: 1; }
+
+#panel h3.first { margin-top: 0; }
+#panel hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+#objList { max-height: 32vh; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.obj { display: flex; align-items: center; border-radius: 8px; }
+.obj.sel { background: rgba(79, 157, 255, 0.22); }
+.objName {
+  flex: 1; min-width: 0; height: 40px; padding: 0 8px; text-align: left;
+  display: flex; align-items: center; gap: 8px;
+}
+.objName i { font-style: normal; color: var(--muted); width: 18px; text-align: center; }
+.objName span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.obj.off .objName { opacity: 0.4; }
+.eye { width: 44px; height: 40px; display: flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
+.obj.off .eye { opacity: 0.6; }
