@@ -1,6 +1,6 @@
 // Guarda la app en el iPad para que abra rápido y funcione sin conexión.
 // Cambia VERSION cuando publiques cambios.
-const VERSION = 'modelador-v1';
+const VERSION = 'modelador-v2';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

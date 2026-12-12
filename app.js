@@ -11,6 +11,9 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
+// Z hacia arriba, como Blender y los programas CAD
+THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
+
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 
@@ -29,29 +32,29 @@ container.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.01, 500);
-camera.position.set(4.5, 3.5, 5.5);
+camera.position.set(5.5, -6, 4);
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 const envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
 const hemi = new THREE.HemisphereLight(0xffffff, 0x444450, 0.6);
 const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-sun.position.set(-5, 9, 4);
+sun.position.set(-4, -5, 9);
 scene.add(hemi, sun);
 
-// Cuadrícula del suelo (1 m por cuadro) con ejes X (rojo) y Z (azul)
+// Cuadrícula del suelo (1 m por cuadro, plano XY) con ejes X (rojo) e Y (verde)
 const gridGroup = new THREE.Group();
 let grid = null;
 const axisX = new THREE.Line(
   new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-10, 0, 0), new THREE.Vector3(10, 0, 0)]),
   new THREE.LineBasicMaterial({ color: 0xff5c6c, transparent: true, opacity: 0.8 })
 );
-const axisZ = new THREE.Line(
-  new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, -10), new THREE.Vector3(0, 0, 10)]),
-  new THREE.LineBasicMaterial({ color: 0x5aa0ff, transparent: true, opacity: 0.8 })
+const axisY = new THREE.Line(
+  new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -10, 0), new THREE.Vector3(0, 10, 0)]),
+  new THREE.LineBasicMaterial({ color: 0x6ad66a, transparent: true, opacity: 0.8 })
 );
-gridGroup.add(axisX, axisZ);
-gridGroup.position.y = -0.0005;
+gridGroup.add(axisX, axisY);
+gridGroup.position.z = -0.0005;
 scene.add(gridGroup);
 
 function setGridColors(major, minor) {
@@ -59,6 +62,7 @@ function setGridColors(major, minor) {
   grid = new THREE.GridHelper(20, 20, major, minor);
   grid.material.transparent = true;
   grid.material.opacity = 0.6;
+  grid.rotation.x = Math.PI / 2; // GridHelper viene en XZ; lo tumbamos al suelo XY
   gridGroup.add(grid);
 }
 
@@ -72,7 +76,7 @@ gizmo.setSize(1.35);
 scene.add(gizmo.getHelper());
 
 const orbit = new OrbitControls(camera, renderer.domElement);
-orbit.target.set(0, 0.5, 0);
+orbit.target.set(0, 0, 0.5);
 orbit.enableDamping = true;
 orbit.dampingFactor = 0.12;
 orbit.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
@@ -130,21 +134,24 @@ function updateOutlineThickness() {
 // ---------------------------------------------------------------------------
 
 const TYPES = {
-  cubo: { label: 'Cubo', seg: false, y: 0.5 },
-  plano: { label: 'Plano', seg: false, y: 0 },
-  cilindro: { label: 'Cilindro', seg: 32, y: 0.5 },
-  cono: { label: 'Cono', seg: 32, y: 0.5 },
-  esfera: { label: 'Esfera', seg: 32, y: 0.5 },
+  cubo: { label: 'Cubo', seg: false, h: 0.5 },
+  plano: { label: 'Plano', seg: false, h: 0 },
+  cilindro: { label: 'Cilindro', seg: 32, h: 0.5 },
+  cono: { label: 'Cono', seg: 32, h: 0.5 },
+  esfera: { label: 'Esfera', seg: 32, h: 0.5 },
 };
 const DEFAULT_COLOR = '#d4d8df';
 
+// three.js crea las figuras con el eje "de pie" en Y; las giramos para que
+// queden de pie en Z (arriba).
 function makeGeometry(type, seg) {
+  const up = (g) => g.rotateX(Math.PI / 2);
   switch (type) {
     case 'cubo': return new THREE.BoxGeometry(1, 1, 1);
-    case 'plano': return new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-    case 'cilindro': return new THREE.CylinderGeometry(0.5, 0.5, 1, seg);
-    case 'cono': return new THREE.ConeGeometry(0.5, 1, seg);
-    case 'esfera': return new THREE.SphereGeometry(0.5, seg, Math.max(2, Math.round(seg / 2)));
+    case 'plano': return new THREE.PlaneGeometry(1, 1); // ya está en el suelo XY
+    case 'cilindro': return up(new THREE.CylinderGeometry(0.5, 0.5, 1, seg));
+    case 'cono': return up(new THREE.ConeGeometry(0.5, 1, seg));
+    case 'esfera': return up(new THREE.SphereGeometry(0.5, seg, Math.max(2, Math.round(seg / 2))));
   }
   throw new Error('Tipo desconocido: ' + type);
 }
@@ -165,7 +172,7 @@ function createObject(data) {
     seg,
   };
   nextId = Math.max(nextId, mesh.userData.id + 1);
-  if (data.p) mesh.position.fromArray(data.p); else mesh.position.set(0, info.y, 0);
+  if (data.p) mesh.position.fromArray(data.p); else mesh.position.set(0, 0, info.h);
   if (data.q) mesh.quaternion.fromArray(data.q);
   if (data.s) mesh.scale.fromArray(data.s);
   applyStyle(mesh);
@@ -369,7 +376,7 @@ function redo() {
 function addPrimitive(type) {
   const info = TYPES[type];
   const snap = (v) => Math.round(v * 2) / 2; // al medio metro más cercano
-  const mesh = createObject({ type, p: [snap(orbit.target.x), info.y, snap(orbit.target.z)] });
+  const mesh = createObject({ type, p: [snap(orbit.target.x), snap(orbit.target.y), info.h] });
   select(mesh);
   commit();
   toast(`${mesh.userData.name} añadido`);
@@ -484,8 +491,8 @@ function updatePanel() {
     set(fields.size[i], fmt(m.scale[a]));
   });
   // El plano no tiene grosor
-  fields.size[1].disabled = u.type === 'plano';
-  if (u.type === 'plano') fields.size[1].value = '0';
+  fields.size[2].disabled = u.type === 'plano';
+  if (u.type === 'plano') fields.size[2].value = '0';
   set($('#pName'), u.name);
   $('#pColor').value = u.color;
   $('#segRow').classList.toggle('hidden', !u.seg);
