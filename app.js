@@ -82,7 +82,51 @@ orbit.dampingFactor = 0.12;
 orbit.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 orbit.update();
 
-gizmo.addEventListener('dragging-changed', (e) => { orbit.enabled = !e.value; });
+// --- Ajuste por pasos ---------------------------------------------------
+// Mientras arrastras el gizmo (con el Pencil o un dedo), si apoyas OTRO dedo
+// en la pantalla, el movimiento va por pasos fijos. Con teclado: Shift o Ctrl.
+const SNAP = { translate: 0.1, rotate: 5, scale: 0.1 }; // metros, grados, veces
+const downPointers = new Set();
+let dragPointer = null;
+let lastDown = null;
+let keySnap = false;
+let snapping = false;
+
+// El gizmo solo hace caso al puntero que empezó el arrastre: el dedo que
+// sirve de "modificador" no lo mueve ni lo suelta.
+gizmo.disconnect();
+const gizmoMove = gizmo._onPointerMove;
+const gizmoUp = gizmo._onPointerUp;
+gizmo._onPointerMove = (e) => { if (gizmo.dragging && e.pointerId !== dragPointer) return; gizmoMove(e); };
+gizmo._onPointerUp = (e) => { if (gizmo.dragging && e.pointerId !== dragPointer) return; gizmoUp(e); };
+gizmo.connect(renderer.domElement);
+
+addEventListener('pointerdown', (e) => { downPointers.add(e.pointerId); lastDown = e.pointerId; updateSnap(); }, true);
+for (const ev of ['pointerup', 'pointercancel']) {
+  addEventListener(ev, (e) => { downPointers.delete(e.pointerId); updateSnap(); }, true);
+}
+addEventListener('keydown', (e) => { if (e.key === 'Shift' || e.key === 'Control') { keySnap = true; updateSnap(); } });
+addEventListener('keyup', (e) => { if (e.key === 'Shift' || e.key === 'Control') { keySnap = false; updateSnap(); } });
+addEventListener('blur', () => { keySnap = false; downPointers.clear(); updateSnap(); });
+
+function updateSnap() {
+  const otherFinger = [...downPointers].some((id) => id !== dragPointer);
+  const on = gizmo.dragging && (otherFinger || keySnap);
+  if (on === snapping) return;
+  snapping = on;
+  gizmo.setTranslationSnap(on ? SNAP.translate : null);
+  gizmo.setRotationSnap(on ? THREE.MathUtils.degToRad(SNAP.rotate) : null);
+  gizmo.setScaleSnap(on ? SNAP.scale : null);
+  const badge = $('#snapBadge');
+  badge.textContent = { translate: `Pasos de ${SNAP.translate} m`, rotate: `Pasos de ${SNAP.rotate}°`, scale: `Pasos de ${SNAP.scale}` }[gizmo.mode];
+  badge.classList.toggle('show', on);
+}
+
+gizmo.addEventListener('dragging-changed', (e) => {
+  orbit.enabled = !e.value;
+  dragPointer = e.value ? lastDown : null;
+  updateSnap();
+});
 gizmo.addEventListener('objectChange', () => updatePanel());
 gizmo.addEventListener('mouseUp', () => commit());
 
