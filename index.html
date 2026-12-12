@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Modelador">
+  <meta name="theme-color" content="#1b1d22">
+  <title>Modelador 3D</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="viewport"></div>
+
+  <!-- Barra superior -->
+  <header id="topbar">
+    <div class="group">
+      <button id="btnAdd" class="btn primary" aria-haspopup="true">＋ Añadir</button>
+      <div id="addMenu" class="menu hidden">
+        <button data-add="cubo">▣ Cubo</button>
+        <button data-add="plano">▭ Plano</button>
+        <button data-add="cilindro">⌭ Cilindro</button>
+        <button data-add="cono">△ Cono</button>
+        <button data-add="esfera">◯ Esfera</button>
+      </div>
+    </div>
+    <div class="group">
+      <button id="btnUndo" class="btn icon" title="Deshacer">↶</button>
+      <button id="btnRedo" class="btn icon" title="Rehacer">↷</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="group seg" id="viewModes">
+      <button data-view="sombreado" class="active">Sombreado</button>
+      <button data-view="cartoon">Cartoon</button>
+    </div>
+    <button id="btnPanel" class="btn icon" title="Medidas">☰</button>
+  </header>
+
+  <!-- Herramientas de transformación -->
+  <nav id="tools">
+    <button data-mode="translate" class="tool active" title="Mover"><span>✥</span>Mover</button>
+    <button data-mode="rotate" class="tool" title="Girar"><span>⟳</span>Girar</button>
+    <button data-mode="scale" class="tool" title="Escalar"><span>⤡</span>Escalar</button>
+    <hr>
+    <button id="btnSpace" class="tool" title="Ejes globales o locales"><span>⌖</span><em id="spaceLabel">Global</em></button>
+    <button id="btnFocus" class="tool" title="Centrar vista"><span>◎</span>Centrar</button>
+    <hr>
+    <button id="btnDup" class="tool" title="Duplicar"><span>⧉</span>Duplicar</button>
+    <button id="btnDel" class="tool danger" title="Borrar"><span>✕</span>Borrar</button>
+  </nav>
+
+  <!-- Panel de medidas -->
+  <aside id="panel">
+    <div id="noSel" class="hint">Toca un objeto para seleccionarlo, o añade uno con <b>＋ Añadir</b>.</div>
+    <div id="props" class="hidden">
+      <div class="row">
+        <input id="pName" class="name" type="text" autocomplete="off" spellcheck="false">
+        <input id="pColor" type="color" title="Color">
+      </div>
+      <h3>Posición <small>m</small></h3>
+      <div class="xyz" data-prop="pos"></div>
+      <h3>Rotación <small>grados</small></h3>
+      <div class="xyz" data-prop="rot"></div>
+      <h3>Tamaño <small>m</small></h3>
+      <div class="xyz" data-prop="size"></div>
+      <div id="segRow" class="hidden">
+        <h3>Lados <small>suavidad</small></h3>
+        <div class="row"><input id="pSeg" class="num" type="text" inputmode="numeric"></div>
+      </div>
+    </div>
+  </aside>
+
+  <div id="toast"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
