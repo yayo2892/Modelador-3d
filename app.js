@@ -547,6 +547,19 @@ function updatePanel() {
   if (u.seg) set($('#pSeg'), u.seg);
 }
 
+// Botón ↺: posición y rotación a 0, tamaño a 1
+const RESET_MSG = { pos: 'Posición a 0', rot: 'Rotación a 0', size: 'Tamaño a 1' };
+$$('[data-reset]').forEach((b) => b.addEventListener('click', () => {
+  if (!selected) return;
+  const prop = b.dataset.reset;
+  if (prop === 'pos') selected.position.set(0, 0, 0);
+  if (prop === 'rot') selected.rotation.set(0, 0, 0);
+  if (prop === 'size') selected.scale.set(1, 1, 1);
+  updatePanel();
+  commit();
+  toast(RESET_MSG[prop]);
+}));
+
 $('#pName').addEventListener('change', (e) => {
   if (!selected) return;
   selected.userData.name = e.target.value.trim() || selected.userData.name;

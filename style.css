@@ -164,3 +164,10 @@ input:disabled { opacity: 0.35; }
 .obj.off .objName { opacity: 0.4; }
 .eye { width: 44px; height: 40px; display: flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
 .obj.off .eye { opacity: 0.6; }
+
+#panel h3.grp { display: flex; align-items: center; gap: 4px; }
+.reset {
+  margin-left: auto; width: 40px; height: 32px; border-radius: 8px;
+  font-size: 20px; line-height: 1; color: var(--muted); text-transform: none;
+}
+.reset:active { background: rgba(255,255,255,0.1); color: var(--text); }
