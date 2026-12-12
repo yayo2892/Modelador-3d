@@ -127,7 +127,7 @@ input:disabled { opacity: 0.35; }
 .xyz label:nth-child(1) b { color: var(--x); }
 .xyz label:nth-child(2) b { color: var(--y); }
 .xyz label:nth-child(3) b { color: var(--z); }
-.xyz input { padding-left: 22px; font-variant-numeric: tabular-nums; font-size: 16px; }
+.xyz input { padding-left: 22px; padding-right: 4px; font-variant-numeric: tabular-nums; font-size: 16px; }
 
 .hidden { display: none !important; }
 
@@ -171,3 +171,11 @@ input:disabled { opacity: 0.35; }
   font-size: 20px; line-height: 1; color: var(--muted); text-transform: none;
 }
 .reset:active { background: rgba(255,255,255,0.1); color: var(--text); }
+
+#scaleTip {
+  position: fixed; z-index: 30; left: 0; top: 0;
+  background: rgba(0,0,0,0.75); color: #fff; font-weight: 600; font-variant-numeric: tabular-nums;
+  border-radius: 8px; padding: 6px 10px; font-size: 16px;
+  opacity: 0; pointer-events: none;
+}
+#scaleTip.show { opacity: 1; }

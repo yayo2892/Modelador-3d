@@ -97,11 +97,49 @@ let snapping = false;
 gizmo.disconnect();
 const gizmoMove = gizmo._onPointerMove;
 const gizmoUp = gizmo._onPointerUp;
-gizmo._onPointerMove = (e) => { if (gizmo.dragging && e.pointerId !== dragPointer) return; gizmoMove(e); };
+gizmo._onPointerMove = (e) => {
+  if (gizmo.dragging && e.pointerId !== dragPointer) return;
+  if (uniformScale) { moveUniformScale(e); return; }
+  gizmoMove(e);
+};
 gizmo._onPointerUp = (e) => { if (gizmo.dragging && e.pointerId !== dragPointer) return; gizmoUp(e); };
 gizmo.connect(renderer.domElement);
 
-addEventListener('pointerdown', (e) => { downPointers.add(e.pointerId); lastDown = e.pointerId; updateSnap(); }, true);
+addEventListener('pointerdown', (e) => {
+  downPointers.add(e.pointerId);
+  lastDown = e.pointerId;
+  lastDownXY = [e.clientX, e.clientY];
+  updateSnap();
+}, true);
+
+// --- Escalado uniforme (cuadro del centro del gizmo) ---------------------
+// El tamaño depende de cuánto deslizas desde donde empezaste, no de la
+// distancia al centro: derecha o arriba agranda, izquierda o abajo achica.
+// Es multiplicativo, así que nunca llega a 0 ni a negativo.
+const UNIFORM_PX = 300; // deslizar 300 px multiplica el tamaño por ~2,7
+let lastDownXY = [0, 0];
+let uniformScale = null; // { x, y, scale }
+
+function startUniformScale() {
+  uniformScale = { x: lastDownXY[0], y: lastDownXY[1], scale: gizmo.object.scale.clone() };
+  showScaleTip(1, lastDownXY[0], lastDownXY[1]);
+}
+
+function moveUniformScale(e) {
+  const d = (e.clientX - uniformScale.x) - (e.clientY - uniformScale.y);
+  let f = Math.exp(d / UNIFORM_PX);
+  if (snapping) f = Math.max(SNAP.scale, Math.round(f / SNAP.scale) * SNAP.scale);
+  gizmo.object.scale.copy(uniformScale.scale).multiplyScalar(f);
+  gizmo.dispatchEvent({ type: 'objectChange' });
+  showScaleTip(f, e.clientX, e.clientY);
+}
+
+function showScaleTip(f, x, y) {
+  const tip = $('#scaleTip');
+  tip.textContent = '×' + f.toFixed(2).replace('.', ',');
+  tip.style.transform = `translate(${x - 30}px, ${y - 70}px)`;
+  tip.classList.add('show');
+}
 for (const ev of ['pointerup', 'pointercancel']) {
   addEventListener(ev, (e) => { downPointers.delete(e.pointerId); updateSnap(); }, true);
 }
@@ -125,6 +163,8 @@ function updateSnap() {
 gizmo.addEventListener('dragging-changed', (e) => {
   orbit.enabled = !e.value;
   dragPointer = e.value ? lastDown : null;
+  if (e.value && gizmo.mode === 'scale' && gizmo.axis === 'XYZ') startUniformScale();
+  if (!e.value) { uniformScale = null; $('#scaleTip').classList.remove('show'); }
   updateSnap();
 });
 gizmo.addEventListener('objectChange', () => updatePanel());
