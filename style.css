@@ -207,6 +207,9 @@ body.editing #btnEdit span { color: #1b1d22; }
 }
 
 #btnProp.active { background: var(--accent); color: #fff; }
-#propRow input[type=range] { flex: 1; height: 40px; padding: 0; background: none; border: 0; accent-color: var(--accent); }
+.slider { flex: 1; height: 40px; position: relative; touch-action: none; cursor: pointer; --t: 0.5; }
+.slider .track { position: absolute; left: 11px; right: 11px; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px; background: rgba(255,255,255,0.18); }
+.slider .fill { position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--t) * 100%); border-radius: 2px; background: var(--accent); }
+.slider .knob { position: absolute; top: 50%; left: calc(var(--t) * 100%); width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.4); }
 #propRow input.num { width: 70px; flex: none; text-align: center; }
 #propRow.off { opacity: 0.45; }

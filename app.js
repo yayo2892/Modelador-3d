@@ -498,7 +498,23 @@ const pivot = new THREE.Object3D();
 scene.add(pivot);
 
 const editLineMat = new LineMaterial({ vertexColors: true, linewidth: 1.5 * DPR, toneMapped: false });
-const editPointMat = new THREE.PointsMaterial({ size: 9 * DPR, sizeAttenuation: false, vertexColors: true, toneMapped: false });
+const editPointMat = new THREE.PointsMaterial({ size: 7 * DPR, sizeAttenuation: false, vertexColors: true, toneMapped: false });
+
+// Tamaño de los puntos de vértice: más chicos al alejarte y en mallas con
+// muchos vértices, para que no tapen la forma. Se recalcula en cada cuadro.
+const _ws = new THREE.Vector3();
+function updatePointSize() {
+  if (!edit.on || edit.mode !== 'vert' || !selected) return;
+  const g = selected.geometry;
+  if (!g.boundingSphere) g.computeBoundingSphere();
+  selected.getWorldScale(_ws);
+  const r = g.boundingSphere.radius * Math.max(_ws.x, _ws.y, _ws.z);
+  const center = g.boundingSphere.center.clone().applyMatrix4(selected.matrixWorld);
+  const dist = Math.max(camera.position.distanceTo(center), 1e-3);
+  const radiusPx = (r / (dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)))) * innerHeight / 2;
+  const spacing = (2 * radiusPx) / Math.sqrt(selected.userData.poly.v.length); // distancia típica entre vértices
+  editPointMat.size = THREE.MathUtils.clamp(spacing * 0.35, 2.5, 7) * DPR;
+}
 const editFaceMat = new THREE.MeshBasicMaterial({
   color: EDIT_COLORS.sel, transparent: true, opacity: 0.32, side: THREE.DoubleSide, toneMapped: false,
   depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
@@ -771,7 +787,7 @@ const rToSlider = (r) => Math.round(1000 * Math.log(r / PROP_MIN) / Math.log(PRO
 function syncPropUI() {
   $('#btnProp').classList.toggle('active', prop.on);
   $('#propRow').classList.toggle('off', !prop.on);
-  $('#propSlider').value = rToSlider(prop.radius);
+  $('#propSlider').style.setProperty('--t', rToSlider(prop.radius) / 1000);
   if (document.activeElement !== $('#propRadius')) $('#propRadius').value = fmt(prop.radius, 2);
 }
 
@@ -1218,7 +1234,28 @@ $$('#elemModes [data-elem]').forEach((b) => b.addEventListener('click', () => se
 $$('[data-modifier-key]').forEach((b) => b.addEventListener('click', () => toggleModifier(b.dataset.modifierKey)));
 $('#btnSelAll').addEventListener('click', selectAllToggle);
 $('#btnProp').addEventListener('click', toggleProportional);
-$('#propSlider').addEventListener('input', (e) => setPropRadius(sliderToR(+e.target.value)));
+// Deslizador propio (el de Safari se iba a cero con el Pencil): sigue al
+// dedo o al lápiz desde que lo tocas hasta que lo sueltas.
+{
+  const slider = $('#propSlider');
+  let dragId = null;
+  const fromX = (x) => {
+    const r = slider.getBoundingClientRect();
+    const t = THREE.MathUtils.clamp((x - r.left) / r.width, 0, 1);
+    setPropRadius(sliderToR(t * 1000));
+  };
+  slider.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragId = e.pointerId;
+    slider.setPointerCapture(e.pointerId);
+    fromX(e.clientX);
+  });
+  slider.addEventListener('pointermove', (e) => { if (e.pointerId === dragId) { e.preventDefault(); fromX(e.clientX); } });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    slider.addEventListener(ev, (e) => { if (e.pointerId === dragId) dragId = null; });
+  }
+}
 $('#propRadius').addEventListener('change', (e) => {
   const v = parseNumber(e.target.value);
   if (!(v > 0)) { toast('Radio no válido'); syncPropUI(); return; }
@@ -1293,6 +1330,7 @@ updateButtons();
 renderer.setAnimationLoop(() => {
   orbit.update();
   updatePropCircle();
+  updatePointSize();
   renderer.render(scene, camera);
 });
 
