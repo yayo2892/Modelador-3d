@@ -685,6 +685,87 @@ function placePivot() {
   if (gizmo.object !== pivot) gizmo.attach(pivot);
 }
 
+// --- Edición proporcional ---------------------------------------------------
+// Como la tecla O de Blender: al mover la selección, los vértices cercanos
+// (dentro del radio) la siguen, con fuerza total al lado de la selección y
+// cada vez menos hacia el borde del círculo.
+
+const prop = {
+  on: localStorage.getItem('modelador.prop') === '1',
+  radius: +localStorage.getItem('modelador.propRadio') || 1, // metros
+};
+const PROP_MIN = 0.05, PROP_MAX = 10;
+
+// Curva suave: 1 junto a la selección, 0 en el borde del radio
+const falloff = (d, r) => { const t = Math.max(0, 1 - d / r); return t * t * (3 - 2 * t); };
+
+// Vértices que se mueven y cuánto (1 = todo, 0,3 = un 30 %)
+function proportionalWeights() {
+  const sel = [...selectedVertIds()];
+  const ids = [...sel], weights = sel.map(() => 1);
+  if (!prop.on || !sel.length) return { ids, weights };
+  selected.updateMatrixWorld();
+  const selW = sel.map((i) => worldOf(i));
+  const inSel = new Set(sel);
+  const p = new THREE.Vector3(), r = prop.radius;
+  selected.userData.poly.v.forEach((_, i) => {
+    if (inSel.has(i)) return;
+    worldOf(i, p);
+    let d = Infinity;
+    for (const q of selW) { const dq = p.distanceTo(q); if (dq < d) d = dq; }
+    if (d < r) { ids.push(i); weights.push(falloff(d, r)); }
+  });
+  return { ids, weights };
+}
+
+// Círculo del radio, siempre de frente a la cámara, en el centro de la selección
+const propCircle = new THREE.LineLoop(
+  new THREE.BufferGeometry().setFromPoints(
+    [...Array(96).keys()].map((i) => { const a = (i / 96) * Math.PI * 2; return new THREE.Vector3(Math.cos(a), Math.sin(a), 0); })
+  ),
+  new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 0.06, gapSize: 0.04, transparent: true, opacity: 0.85, depthTest: false, toneMapped: false })
+);
+propCircle.computeLineDistances();
+propCircle.renderOrder = 999;
+propCircle.visible = false;
+propCircle.raycast = () => {};
+scene.add(propCircle);
+
+function updatePropCircle() {
+  const show = edit.on && prop.on && gizmo.object === pivot;
+  propCircle.visible = show;
+  if (!show) return;
+  propCircle.position.copy(pivot.position);
+  propCircle.quaternion.copy(camera.quaternion);
+  propCircle.scale.setScalar(prop.radius);
+  propCircle.material.dashSize = 0.06 / prop.radius;
+  propCircle.material.gapSize = 0.04 / prop.radius;
+}
+
+function setPropRadius(r) {
+  prop.radius = THREE.MathUtils.clamp(r, PROP_MIN, PROP_MAX);
+  localStorage.setItem('modelador.propRadio', prop.radius);
+  syncPropUI();
+}
+
+function toggleProportional() {
+  prop.on = !prop.on;
+  localStorage.setItem('modelador.prop', prop.on ? '1' : '0');
+  syncPropUI();
+  toast(prop.on ? 'Edición proporcional activada' : 'Edición proporcional desactivada');
+}
+
+// El deslizador va en escala "logarítmica" para afinar radios pequeños
+const sliderToR = (s) => PROP_MIN * Math.pow(PROP_MAX / PROP_MIN, s / 1000);
+const rToSlider = (r) => Math.round(1000 * Math.log(r / PROP_MIN) / Math.log(PROP_MAX / PROP_MIN));
+
+function syncPropUI() {
+  $('#btnProp').classList.toggle('active', prop.on);
+  $('#propRow').classList.toggle('off', !prop.on);
+  $('#propSlider').value = rToSlider(prop.radius);
+  if (document.activeElement !== $('#propRadius')) $('#propRadius').value = fmt(prop.radius, 2);
+}
+
 // --- Arrastrar la selección con el gizmo ----------------------------------
 
 const _m = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _p = new THREE.Vector3();
@@ -692,8 +773,8 @@ const _m = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _p = new THREE.Vecto
 function editDragStart() {
   selected.updateMatrixWorld();
   pivot.updateMatrixWorld();
-  const ids = [...selectedVertIds()];
-  edit.drag = { inv: pivot.matrixWorld.clone().invert(), ids, start: ids.map((i) => worldOf(i)) };
+  const { ids, weights } = proportionalWeights();
+  edit.drag = { inv: pivot.matrixWorld.clone().invert(), ids, weights, start: ids.map((i) => worldOf(i)) };
   // Los contornos del modo cartoon se rehacen al soltar
   for (const c of selected.children) if (c.userData.helper) c.visible = false;
 }
@@ -706,7 +787,10 @@ function editDragMove() {
   _inv.copy(selected.matrixWorld).invert();
   const v = selected.userData.poly.v;
   d.ids.forEach((id, k) => {
-    _p.copy(d.start[k]).applyMatrix4(_m).applyMatrix4(_inv);
+    _p.copy(d.start[k]).applyMatrix4(_m);
+    // Con edición proporcional, los vecinos solo siguen una parte del movimiento
+    if (d.weights[k] < 1) _p.lerp(d.start[k], 1 - d.weights[k]);
+    _p.applyMatrix4(_inv);
     v[id] = [_p.x, _p.y, _p.z];
   });
   selected.userData.edited = true;
@@ -716,6 +800,7 @@ function editDragMove() {
 
 function editDragEnd() {
   edit.drag = null;
+  propCircle.visible = false;
   applyStyle(selected);
   refreshEdit();
 }
@@ -727,9 +812,10 @@ function moveSelectionCenter(axis, value) {
   const delta = value - centerOf(pts)[axis];
   _inv.copy(selected.matrixWorld).invert();
   const v = selected.userData.poly.v;
-  [...selectedVertIds()].forEach((id, k) => {
-    _p.copy(pts[k]);
-    _p[axis] += delta;
+  const { ids, weights } = proportionalWeights();
+  ids.forEach((id, k) => {
+    worldOf(id, _p);
+    _p[axis] += delta * weights[k];
     _p.applyMatrix4(_inv);
     v[id] = [_p.x, _p.y, _p.z];
   });
@@ -1122,6 +1208,16 @@ $('#btnEdit').addEventListener('click', toggleEdit);
 $$('#elemModes [data-elem]').forEach((b) => b.addEventListener('click', () => setElemMode(b.dataset.elem)));
 $$('[data-modifier-key]').forEach((b) => b.addEventListener('click', () => toggleModifier(b.dataset.modifierKey)));
 $('#btnSelAll').addEventListener('click', selectAllToggle);
+$('#btnProp').addEventListener('click', toggleProportional);
+$('#propSlider').addEventListener('input', (e) => setPropRadius(sliderToR(+e.target.value)));
+$('#propRadius').addEventListener('change', (e) => {
+  const v = parseNumber(e.target.value);
+  if (!(v > 0)) { toast('Radio no válido'); syncPropUI(); return; }
+  setPropRadius(v);
+  e.target.blur();
+});
+$('#propRadius').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+syncPropUI();
 $('#btnPanel').addEventListener('click', () => $('#panel').classList.toggle('closed'));
 $$('#tools [data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 $$('#viewModes button').forEach((b) => b.addEventListener('click', () => setViewMode(b.dataset.view)));
@@ -1136,6 +1232,7 @@ document.addEventListener('keydown', (e) => {
     if (k === '2') { setElemMode('edge'); return; }
     if (k === '3') { setElemMode('face'); return; }
     if (k === 'a') { selectAllToggle(); return; }
+    if (k === 'o') { toggleProportional(); return; }
     if (k === 'escape') { setEditSelection(new Set()); return; }
     if (k === 'delete' || k === 'backspace' || k === 'x') return; // borrar llega en la etapa 3
   }
@@ -1186,6 +1283,7 @@ updateButtons();
 
 renderer.setAnimationLoop(() => {
   orbit.update();
+  updatePropCircle();
   renderer.render(scene, camera);
 });
 

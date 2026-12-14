@@ -93,6 +93,11 @@
       <h3>Centro de la selección <small>m, global</small></h3>
       <div class="xyz" data-prop="epos"></div>
       <div id="editLen" class="hint hidden"></div>
+      <h3>Proporcional <small>radio en m</small></h3>
+      <div id="propRow" class="row">
+        <input id="propSlider" type="range" min="0" max="1000" step="1">
+        <input id="propRadius" class="num" type="text" inputmode="decimal" autocomplete="off">
+      </div>
       <p class="hint small">Toca un vértice, arista o cara para elegirlo. Con <b>＋ Añadir</b> o <b>− Quitar</b> pulsados, eliges varios. Mueve la selección con el gizmo.</p>
     </div>
   </aside>
@@ -108,6 +113,9 @@
       <button data-modifier-key="shift" title="Mientras esté pulsado, tocar añade a la selección">＋ Añadir</button>
       <button data-modifier-key="ctrl" title="Mientras esté pulsado, tocar quita de la selección">− Quitar</button>
       <button id="btnSelAll" title="Elegir todo o nada (A)">Todo</button>
+    </div>
+    <div class="seg">
+      <button id="btnProp" title="Edición proporcional (O): los vértices cercanos también se mueven">◎ Proporcional</button>
     </div>
   </div>
 

@@ -205,3 +205,8 @@ body.editing #btnEdit span { color: #1b1d22; }
   #editBar .seg button { padding: 0 10px; }
   body.editing #toast { bottom: calc(140px + var(--safe-bottom)); }
 }
+
+#btnProp.active { background: var(--accent); color: #fff; }
+#propRow input[type=range] { flex: 1; height: 40px; padding: 0; background: none; border: 0; accent-color: var(--accent); }
+#propRow input.num { width: 70px; flex: none; text-align: center; }
+#propRow.off { opacity: 0.45; }
