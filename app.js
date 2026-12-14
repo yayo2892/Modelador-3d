@@ -216,8 +216,11 @@ gizmo.addEventListener('mouseUp', () => commit());
 const VIEW = {
   sombreado: { bg: 0x23262c, gridMajor: 0x5a5f69, gridMinor: 0x3a3e46 },
   cartoon: { bg: 0x6e6e6e, gridMajor: 0x8a8a8a, gridMinor: 0x7b7b7b },
+  // De prueba: sombreado suave (sin franjas) y solo silueta + bordes muy marcados
+  contorno: { bg: 0x8c8c8c, gridMajor: 0xa2a2a2, gridMinor: 0x979797 },
 };
 let viewMode = localStorage.getItem('modelador.vista') || 'sombreado';
+if (!VIEW[viewMode]) viewMode = 'sombreado';
 
 // Rampa de 3 tonos para el sombreado plano tipo cartoon
 const toonRamp = new THREE.DataTexture(new Uint8Array([95, 175, 255]), 3, 1, THREE.RedFormat);
@@ -245,6 +248,8 @@ const hullMaterial = new THREE.ShaderMaterial({
 // Aristas marcadas (pliegues duros) con grosor real en píxeles
 const creaseMaterial = new LineMaterial({ color: 0x000000, linewidth: 2.2 * DPR });
 const CREASE_ANGLE = 30; // grados: aristas más "dobladas" que esto se marcan
+const CONTOUR_ANGLE = 50; // modo Contorno: solo los bordes muy marcados (tapas del cilindro, aristas del cubo)
+const isLineMode = () => viewMode === 'cartoon' || viewMode === 'contorno';
 
 function updateOutlineThickness() {
   // tamaño de un píxel a distancia 1 de la cámara
@@ -343,12 +348,15 @@ function applyStyle(mesh) {
   const open = isOpen(u.poly); // con bordes abiertos (como el plano) se ve por los dos lados
   const side = open ? THREE.DoubleSide : THREE.FrontSide;
 
-  if (viewMode === 'cartoon') {
-    mesh.material = new THREE.MeshToonMaterial({
-      color: u.color, gradientMap: toonRamp, side,
+  if (isLineMode()) {
+    const opts = {
+      color: u.color, side,
       emissive: isSel ? 0x2266cc : 0x000000, emissiveIntensity: 0.35,
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
-    });
+    };
+    mesh.material = viewMode === 'cartoon'
+      ? new THREE.MeshToonMaterial({ ...opts, gradientMap: toonRamp })
+      : new THREE.MeshLambertMaterial(opts);
     // Silueta (no en mallas abiertas como el plano: no tienen volumen)
     if (!open) {
       let g = mesh.geometry.clone();
@@ -362,7 +370,7 @@ function applyStyle(mesh) {
       mesh.add(hull);
     }
     // Aristas duras y bordes abiertos
-    const edges = new THREE.EdgesGeometry(mesh.geometry, CREASE_ANGLE);
+    const edges = new THREE.EdgesGeometry(mesh.geometry, viewMode === 'contorno' ? CONTOUR_ANGLE : CREASE_ANGLE);
     const lineGeo = new LineSegmentsGeometry().fromEdgesGeometry(edges);
     edges.dispose();
     const lines = new LineSegments2(lineGeo, creaseMaterial);
@@ -394,11 +402,12 @@ function setViewMode(mode) {
   const v = VIEW[mode];
   scene.background = new THREE.Color(v.bg);
   setGridColors(v.gridMajor, v.gridMinor);
-  if (mode === 'cartoon') {
+  if (mode === 'cartoon' || mode === 'contorno') {
     scene.environment = null;
-    hemi.intensity = 1.1;
-    hemi.color.set(0xffffff); hemi.groundColor.set(0xffffff);
-    sun.intensity = 2.2;
+    const soft = mode === 'contorno';
+    hemi.intensity = soft ? 1.6 : 1.1;
+    hemi.color.set(0xffffff); hemi.groundColor.set(soft ? 0x9a9fab : 0xffffff);
+    sun.intensity = soft ? 1.3 : 2.2;
     renderer.toneMapping = THREE.NoToneMapping;
   } else {
     scene.environment = envTexture;
