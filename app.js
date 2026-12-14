@@ -1,6 +1,7 @@
-// Modelador 3D · Etapa 1
+// Modelador 3D · Etapas 1 y 2
 // Primitivas, mover / girar / escalar con gizmo táctil, medidas exactas,
-// deshacer / rehacer y dos modos de vista (sombreado y cartoon).
+// deshacer / rehacer, dos modos de vista (sombreado y cartoon) y
+// modo edición (vértices, aristas y caras).
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -10,6 +11,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { makePoly, buildGeometry, edgesOf, edgeKey, isOpen } from './malla.js';
 
 // Z hacia arriba, como Blender y los programas CAD
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -101,6 +103,8 @@ const modifiers = {
   touchFingers: 0,     // dedos según los eventos touch de Safari (respaldo)
   keys: false,         // Shift o Ctrl del teclado
   stepsLock: false,    // botón "Pasos" activado
+  shift: false,        // botón "Añadir" del panel flotante (selección múltiple)
+  ctrl: false,         // botón "Quitar" del panel flotante
 };
 
 // Los botones del futuro panel de atajos llevarán data-modifier-key:
@@ -199,9 +203,10 @@ gizmo.addEventListener('dragging-changed', (e) => {
   dragPointerType = e.value ? lastDownType : null;
   if (e.value && gizmo.mode === 'scale' && gizmo.axis === 'XYZ') startUniformScale();
   if (!e.value) { uniformScale = null; $('#scaleTip').classList.remove('show'); }
+  if (edit.on) e.value ? editDragStart() : editDragEnd();
   updateSnap();
 });
-gizmo.addEventListener('objectChange', () => updatePanel());
+gizmo.addEventListener('objectChange', () => { if (edit.on) editDragMove(); updatePanel(); });
 gizmo.addEventListener('mouseUp', () => commit());
 
 // ---------------------------------------------------------------------------
@@ -260,18 +265,10 @@ const TYPES = {
 };
 const DEFAULT_COLOR = '#d4d8df';
 
-// three.js crea las figuras con el eje "de pie" en Y; las giramos para que
-// queden de pie en Z (arriba).
-function makeGeometry(type, seg) {
-  const up = (g) => g.rotateX(Math.PI / 2);
-  switch (type) {
-    case 'cubo': return new THREE.BoxGeometry(1, 1, 1);
-    case 'plano': return new THREE.PlaneGeometry(1, 1); // ya está en el suelo XY
-    case 'cilindro': return up(new THREE.CylinderGeometry(0.5, 0.5, 1, seg));
-    case 'cono': return up(new THREE.ConeGeometry(0.5, 1, seg));
-    case 'esfera': return up(new THREE.SphereGeometry(0.5, seg, Math.max(2, Math.round(seg / 2))));
-  }
-  throw new Error('Tipo desconocido: ' + type);
+// Cada objeto guarda su propia malla de polígonos (userData.poly, ver
+// malla.js) y de ella sale la geometría de triángulos que dibuja three.js.
+function rebuildGeometry(mesh) {
+  mesh.geometry = buildGeometry(mesh.userData.poly, CREASE_ANGLE, mesh.geometry);
 }
 
 const objects = [];
@@ -281,13 +278,19 @@ let nextId = 1;
 function createObject(data) {
   const info = TYPES[data.type];
   const seg = info.seg ? (data.seg || info.seg) : 0;
-  const mesh = new THREE.Mesh(makeGeometry(data.type, seg));
+  const edited = !!data.v;
+  const poly = edited
+    ? { v: data.v.map((p) => p.slice()), f: data.f.map((f) => f.slice()) }
+    : makePoly(data.type, seg);
+  const mesh = new THREE.Mesh(buildGeometry(poly, CREASE_ANGLE));
   mesh.userData = {
     id: data.id ?? nextId++,
     type: data.type,
     name: data.name || uniqueName(info.label),
     color: data.color || DEFAULT_COLOR,
     seg,
+    poly,
+    edited, // true si ya se movieron vértices: entonces "Lados" ya no se puede cambiar
   };
   mesh.visible = data.visible !== false;
   nextId = Math.max(nextId, mesh.userData.id + 1);
@@ -322,10 +325,12 @@ function removeObject(mesh) {
 function serialize(mesh) {
   const u = mesh.userData;
   const r = (a) => a.map((v) => +v.toFixed(6));
-  return {
+  const d = {
     id: u.id, type: u.type, name: u.name, color: u.color, seg: u.seg, visible: mesh.visible,
     p: r(mesh.position.toArray()), q: r(mesh.quaternion.toArray()), s: r(mesh.scale.toArray()),
   };
+  if (u.edited) { d.v = u.poly.v.map(r); d.f = u.poly.f.map((f) => f.slice()); }
+  return d;
 }
 
 // Material y contornos según el modo de vista
@@ -334,8 +339,9 @@ function applyStyle(mesh) {
   if (mesh.material) mesh.material.dispose();
   clearOutline(mesh);
 
-  const isSel = mesh === selected;
-  const side = u.type === 'plano' ? THREE.DoubleSide : THREE.FrontSide;
+  const isSel = mesh === selected && !edit.on;
+  const open = isOpen(u.poly); // con bordes abiertos (como el plano) se ve por los dos lados
+  const side = open ? THREE.DoubleSide : THREE.FrontSide;
 
   if (viewMode === 'cartoon') {
     mesh.material = new THREE.MeshToonMaterial({
@@ -343,8 +349,8 @@ function applyStyle(mesh) {
       emissive: isSel ? 0x2266cc : 0x000000, emissiveIntensity: 0.35,
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
     });
-    // Silueta (no en el plano: no tiene volumen)
-    if (u.type !== 'plano') {
+    // Silueta (no en mallas abiertas como el plano: no tienen volumen)
+    if (!open) {
       let g = mesh.geometry.clone();
       g.deleteAttribute('normal');
       g.deleteAttribute('uv');
@@ -367,6 +373,9 @@ function applyStyle(mesh) {
     mesh.material = new THREE.MeshStandardMaterial({
       color: u.color, roughness: 0.55, metalness: 0.0, side,
       emissive: isSel ? 0x2266cc : 0x000000, emissiveIntensity: 0.25,
+      // empuja un poco la superficie hacia atrás para que las aristas y
+      // puntos del modo edición se vean encima
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
     });
   }
 }
@@ -408,6 +417,7 @@ function setViewMode(mode) {
 // ---------------------------------------------------------------------------
 
 function select(mesh) {
+  if (edit.on && mesh !== selected) exitEdit();
   const prev = selected;
   selected = mesh;
   if (prev && objects.includes(prev)) prev.material.emissive.set(0x000000);
@@ -441,6 +451,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   const quick = performance.now() - tap.t < 600;
   tap = null;
   if (moved > 8 || !quick) return;
+  if (edit.on) { editTap(e); return; }
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   const hit = raycaster.intersectObjects(objects.filter((o) => o.visible), false)[0];
@@ -449,6 +460,366 @@ renderer.domElement.addEventListener('pointerup', (e) => {
 renderer.domElement.addEventListener('pointercancel', (e) => { activePointers.delete(e.pointerId); tap = null; });
 // Si entra un segundo dedo, ya no es un toque simple
 renderer.domElement.addEventListener('pointerdown', () => { if (activePointers.size > 1) tap = null; });
+
+// ---------------------------------------------------------------------------
+// Modo edición: seleccionar vértices, aristas y caras y moverlos
+// ---------------------------------------------------------------------------
+
+const EDIT_COLORS = { wire: new THREE.Color(0x0e0f12), sel: new THREE.Color(0xff9a2e) };
+const PICK_PX = 28; // radio en píxeles para acertar con el dedo o el lápiz
+const ELEM = {
+  vert: { set: 'verts', one: 'vértice', many: 'vértices' },
+  edge: { set: 'edges', one: 'arista', many: 'aristas' },
+  face: { set: 'faces', one: 'cara', many: 'caras' },
+};
+
+const edit = {
+  on: false,
+  mode: 'vert',      // 'vert' | 'edge' | 'face'
+  verts: new Set(),  // índices de vértices
+  edges: new Set(),  // claves "a_b" (ver edgeKey en malla.js)
+  faces: new Set(),  // índices de caras
+  overlay: null,     // puntos, líneas y caras resaltadas dibujadas encima
+  drag: null,        // datos del arrastre con el gizmo
+};
+
+// En modo edición el gizmo agarra este punto invisible, puesto en el
+// centro de la selección; al moverlo, movemos los vértices con él.
+const pivot = new THREE.Object3D();
+scene.add(pivot);
+
+const editLineMat = new LineMaterial({ vertexColors: true, linewidth: 1.5 * DPR, toneMapped: false });
+const editPointMat = new THREE.PointsMaterial({ size: 9 * DPR, sizeAttenuation: false, vertexColors: true, toneMapped: false });
+const editFaceMat = new THREE.MeshBasicMaterial({
+  color: EDIT_COLORS.sel, transparent: true, opacity: 0.32, side: THREE.DoubleSide, toneMapped: false,
+  depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+});
+
+const currentSet = () => edit[ELEM[edit.mode].set];
+const parseEdge = (k) => k.split('_').map(Number);
+
+// Vértices que se mueven con la selección actual
+function selectedVertIds() {
+  const poly = selected.userData.poly, out = new Set();
+  if (edit.mode === 'vert') edit.verts.forEach((i) => out.add(i));
+  if (edit.mode === 'edge') edit.edges.forEach((k) => parseEdge(k).forEach((i) => out.add(i)));
+  if (edit.mode === 'face') edit.faces.forEach((fi) => poly.f[fi].forEach((i) => out.add(i)));
+  return out;
+}
+
+function worldOf(i, out = new THREE.Vector3()) {
+  return out.fromArray(selected.userData.poly.v[i]).applyMatrix4(selected.matrixWorld);
+}
+
+function selectedWorldPoints() {
+  if (!edit.on || !selected) return [];
+  selected.updateMatrixWorld();
+  return [...selectedVertIds()].map((i) => worldOf(i));
+}
+
+function centerOf(pts) {
+  const c = new THREE.Vector3();
+  pts.forEach((p) => c.add(p));
+  return c.divideScalar(pts.length);
+}
+
+function saveEditSelection() {
+  return { mode: edit.mode, verts: [...edit.verts], edges: [...edit.edges], faces: [...edit.faces] };
+}
+
+function enterEdit(saved) {
+  if (!selected || !selected.visible) { toast('Toca primero un objeto para editarlo'); return; }
+  const poly = selected.userData.poly;
+  const keys = edgesOf(poly);
+  edit.on = true;
+  if (saved) edit.mode = saved.mode;
+  edit.verts = new Set((saved?.verts || []).filter((i) => i < poly.v.length));
+  edit.edges = new Set((saved?.edges || []).filter((k) => keys.has(k)));
+  edit.faces = new Set((saved?.faces || []).filter((i) => i < poly.f.length));
+  document.body.classList.add('editing');
+  gizmo.detach();
+  applyStyle(selected);
+  setElemModeUI();
+  refreshEdit();
+  updateButtons();
+  if (!saved) toast('Modo edición');
+}
+
+function exitEdit() {
+  if (!edit.on) return;
+  edit.on = false;
+  edit.drag = null;
+  removeOverlay();
+  document.body.classList.remove('editing');
+  gizmo.detach();
+  if (selected && objects.includes(selected)) { applyStyle(selected); gizmo.attach(selected); }
+  updatePanel();
+  updateButtons();
+}
+
+function toggleEdit() {
+  if (edit.on) { exitEdit(); toast('Modo objeto'); } else enterEdit();
+}
+
+// Cambiar entre vértices, aristas y caras conserva lo que tenías elegido
+function setElemMode(mode) {
+  if (edit.on && mode !== edit.mode) {
+    const vs = selectedVertIds();
+    const poly = selected.userData.poly;
+    if (mode === 'vert') edit.verts = vs;
+    if (mode === 'edge') {
+      edit.edges = new Set();
+      for (const [k, e] of edgesOf(poly)) if (vs.has(e.a) && vs.has(e.b)) edit.edges.add(k);
+    }
+    if (mode === 'face') {
+      edit.faces = new Set();
+      poly.f.forEach((f, i) => { if (f.every((v) => vs.has(v))) edit.faces.add(i); });
+    }
+  }
+  edit.mode = mode;
+  setElemModeUI();
+  if (edit.on) refreshEdit();
+}
+
+function setElemModeUI() {
+  $$('#elemModes [data-elem]').forEach((b) => b.classList.toggle('active', b.dataset.elem === edit.mode));
+}
+
+function setEditSelection(set) {
+  edit[ELEM[edit.mode].set] = set;
+  refreshEdit();
+}
+
+function selectAllToggle() {
+  if (!edit.on) return;
+  const poly = selected.userData.poly;
+  const all = edit.mode === 'vert' ? poly.v.map((_, i) => i)
+    : edit.mode === 'face' ? poly.f.map((_, i) => i)
+    : [...edgesOf(poly).keys()];
+  setEditSelection(currentSet().size === all.length ? new Set() : new Set(all));
+}
+
+// Botones "Añadir" y "Quitar": se quedan pulsados hasta que los vuelves a tocar
+function toggleModifier(key) {
+  const on = !modifiers[key];
+  modifiers.shift = modifiers.ctrl = false;
+  modifiers[key] = on;
+  $$('[data-modifier-key]').forEach((b) => b.classList.toggle('active', !!modifiers[b.dataset.modifierKey]));
+  toast(!on ? 'Selección normal' : key === 'shift' ? 'Tocar añade a la selección' : 'Tocar quita de la selección');
+}
+
+function refreshEdit() {
+  buildOverlay();
+  if (!edit.drag) placePivot();
+  updatePanel();
+}
+
+function removeOverlay() {
+  if (!edit.overlay) return;
+  edit.overlay.parent?.remove(edit.overlay);
+  edit.overlay.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+  edit.overlay = null;
+}
+
+function buildOverlay() {
+  removeOverlay();
+  const m = selected, poly = m.userData.poly;
+  const group = new THREE.Group();
+  const vSel = selectedVertIds();
+  const { wire, sel } = EDIT_COLORS;
+
+  // Aristas de la malla (las de los polígonos, sin las diagonales de los triángulos)
+  let edgeOn;
+  if (edit.mode === 'edge') edgeOn = (k) => edit.edges.has(k);
+  else if (edit.mode === 'vert') edgeOn = (k, e) => vSel.has(e.a) && vSel.has(e.b);
+  else {
+    const fe = new Set();
+    edit.faces.forEach((fi) => { const f = poly.f[fi]; f.forEach((a, i) => fe.add(edgeKey(a, f[(i + 1) % f.length]))); });
+    edgeOn = (k) => fe.has(k);
+  }
+  const pos = [], col = [];
+  for (const [k, e] of edgesOf(poly)) {
+    pos.push(...poly.v[e.a], ...poly.v[e.b]);
+    const c = edgeOn(k, e) ? sel : wire;
+    col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+  }
+  const lg = new LineSegmentsGeometry();
+  lg.setPositions(pos);
+  lg.setColors(col);
+  editLineMat.linewidth = (edit.mode === 'edge' ? 2.6 : 1.5) * DPR;
+  group.add(new LineSegments2(lg, editLineMat));
+
+  // Puntos de los vértices
+  if (edit.mode === 'vert') {
+    const pg = new THREE.BufferGeometry();
+    pg.setAttribute('position', new THREE.Float32BufferAttribute(poly.v.flat(), 3));
+    const pc = [];
+    poly.v.forEach((_, i) => { const c = vSel.has(i) ? sel : wire; pc.push(c.r, c.g, c.b); });
+    pg.setAttribute('color', new THREE.Float32BufferAttribute(pc, 3));
+    group.add(new THREE.Points(pg, editPointMat));
+  }
+
+  // Caras elegidas, pintadas en naranja transparente
+  if (edit.mode === 'face' && edit.faces.size) {
+    const src = m.geometry.getAttribute('position').array;
+    const triFace = m.geometry.userData.triFace;
+    const fp = [];
+    triFace.forEach((fi, t) => { if (edit.faces.has(fi)) for (let j = 0; j < 9; j++) fp.push(src[t * 9 + j]); });
+    const fg = new THREE.BufferGeometry();
+    fg.setAttribute('position', new THREE.Float32BufferAttribute(fp, 3));
+    group.add(new THREE.Mesh(fg, editFaceMat));
+  }
+
+  group.traverse((o) => { o.raycast = () => {}; });
+  m.add(group);
+  edit.overlay = group;
+}
+
+function placePivot() {
+  const pts = selectedWorldPoints();
+  if (!pts.length) { gizmo.detach(); return; }
+  pivot.position.copy(centerOf(pts));
+  selected.getWorldQuaternion(pivot.quaternion); // ejes "Local" = los del objeto
+  pivot.scale.set(1, 1, 1);
+  pivot.updateMatrixWorld();
+  if (gizmo.object !== pivot) gizmo.attach(pivot);
+}
+
+// --- Arrastrar la selección con el gizmo ----------------------------------
+
+const _m = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _p = new THREE.Vector3();
+
+function editDragStart() {
+  selected.updateMatrixWorld();
+  pivot.updateMatrixWorld();
+  const ids = [...selectedVertIds()];
+  edit.drag = { inv: pivot.matrixWorld.clone().invert(), ids, start: ids.map((i) => worldOf(i)) };
+  // Los contornos del modo cartoon se rehacen al soltar
+  for (const c of selected.children) if (c.userData.helper) c.visible = false;
+}
+
+function editDragMove() {
+  const d = edit.drag;
+  if (!d) return;
+  pivot.updateMatrixWorld();
+  _m.multiplyMatrices(pivot.matrixWorld, d.inv); // cuánto se movió el gizmo
+  _inv.copy(selected.matrixWorld).invert();
+  const v = selected.userData.poly.v;
+  d.ids.forEach((id, k) => {
+    _p.copy(d.start[k]).applyMatrix4(_m).applyMatrix4(_inv);
+    v[id] = [_p.x, _p.y, _p.z];
+  });
+  selected.userData.edited = true;
+  rebuildGeometry(selected);
+  buildOverlay();
+}
+
+function editDragEnd() {
+  edit.drag = null;
+  applyStyle(selected);
+  refreshEdit();
+}
+
+// Mover el centro de la selección a una medida exacta (panel)
+function moveSelectionCenter(axis, value) {
+  const pts = selectedWorldPoints();
+  if (!pts.length) return;
+  const delta = value - centerOf(pts)[axis];
+  _inv.copy(selected.matrixWorld).invert();
+  const v = selected.userData.poly.v;
+  [...selectedVertIds()].forEach((id, k) => {
+    _p.copy(pts[k]);
+    _p[axis] += delta;
+    _p.applyMatrix4(_inv);
+    v[id] = [_p.x, _p.y, _p.z];
+  });
+  selected.userData.edited = true;
+  rebuildGeometry(selected);
+  applyStyle(selected);
+  refreshEdit();
+  commit();
+}
+
+function updateEditPanel(set) {
+  const n = currentSet().size;
+  const e = ELEM[edit.mode];
+  $('#editCount').textContent = n ? `${n} ${n === 1 ? e.one : e.many}` : `Ninguna selección`;
+  const pts = selectedWorldPoints();
+  fields.epos.forEach((input, i) => {
+    input.disabled = !pts.length;
+    if (!pts.length) input.value = '';
+  });
+  if (pts.length) {
+    const c = centerOf(pts);
+    ['x', 'y', 'z'].forEach((a, i) => set(fields.epos[i], fmt(c[a])));
+  }
+  // Largo, si hay justo 2 vértices (o una arista)
+  const len = $('#editLen');
+  len.classList.toggle('hidden', pts.length !== 2);
+  if (pts.length === 2) len.textContent = `Largo: ${fmt(pts[0].distanceTo(pts[1]))} m`;
+}
+
+// --- Tocar para elegir ------------------------------------------------------
+
+const _ray = new THREE.Raycaster();
+
+function screenOf(w) {
+  const p = w.clone().project(camera);
+  return { x: (p.x + 1) / 2 * innerWidth, y: (1 - p.y) / 2 * innerHeight, ok: p.z > -1 && p.z < 1 };
+}
+
+// ¿Se ve este punto desde la cámara, o lo tapa otra superficie?
+function isVisible(w) {
+  const dir = w.clone().sub(camera.position);
+  const dist = dir.length();
+  _ray.set(camera.position, dir.normalize());
+  _ray.far = dist;
+  const hit = _ray.intersectObjects(objects.filter((o) => o.visible), false)[0];
+  return !hit || hit.distance > dist * (1 - 2e-3) - 1e-4;
+}
+
+function pickElement(x, y) {
+  const m = selected, poly = m.userData.poly;
+  m.updateMatrixWorld();
+  if (edit.mode === 'face') {
+    ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const hit = raycaster.intersectObjects(objects.filter((o) => o.visible), false)[0];
+    return hit && hit.object === m ? m.geometry.userData.triFace[hit.faceIndex] : null;
+  }
+  const world = poly.v.map((_, i) => worldOf(i));
+  const scr = world.map(screenOf);
+  const found = [];
+  if (edit.mode === 'vert') {
+    scr.forEach((s, i) => {
+      const d = Math.hypot(s.x - x, s.y - y);
+      if (s.ok && d < PICK_PX) found.push({ id: i, d, w: world[i] });
+    });
+  } else {
+    for (const [k, e] of edgesOf(poly)) {
+      const A = scr[e.a], B = scr[e.b];
+      if (!A.ok || !B.ok) continue;
+      const dx = B.x - A.x, dy = B.y - A.y, L2 = dx * dx + dy * dy || 1;
+      const t = Math.min(1, Math.max(0, ((x - A.x) * dx + (y - A.y) * dy) / L2));
+      const d = Math.hypot(A.x + dx * t - x, A.y + dy * t - y);
+      if (d < PICK_PX * 0.8) found.push({ id: k, d, w: world[e.a].clone().lerp(world[e.b], t) });
+    }
+  }
+  found.sort((a, b) => a.d - b.d);
+  for (const f of found) if (isVisible(f.w)) return f.id;
+  return null;
+}
+
+function editTap(e) {
+  const hit = pickElement(e.clientX, e.clientY);
+  const add = modifiers.shift || e.shiftKey;
+  const remove = modifiers.ctrl || e.ctrlKey || e.metaKey;
+  const set = currentSet();
+  if (remove) { if (hit !== null) set.delete(hit); }
+  else if (add) { if (hit !== null) set.add(hit); }
+  else { set.clear(); if (hit !== null) set.add(hit); }
+  refreshEdit();
+}
 
 // ---------------------------------------------------------------------------
 // Deshacer / rehacer: guardamos una "foto" de la escena tras cada cambio
@@ -472,9 +843,15 @@ function commit() {
 
 function restore(s) {
   const state = JSON.parse(s);
+  // Si estabas en modo edición, sigues en él con la misma selección
+  const editing = edit.on ? { id: selected.userData.id, ...saveEditSelection() } : null;
   select(null);
   [...objects].forEach(removeObject);
   state.objs.forEach((d) => createObject(d));
+  if (editing) {
+    const o = objects.find((x) => x.userData.id === editing.id && x.visible);
+    if (o) { select(o); enterEdit(editing); return; }
+  }
   select(objects.find((o) => o.userData.id === state.sel) || null);
 }
 
@@ -524,7 +901,9 @@ function deleteSelected() {
 
 function focusView() {
   const box = new THREE.Box3();
-  if (selected) box.setFromObject(selected);
+  const pts = edit.on ? selectedWorldPoints() : [];
+  if (pts.length) box.setFromPoints(pts);
+  else if (selected) box.setFromObject(selected);
   else objects.filter((o) => o.visible).forEach((o) => box.expandByObject(o));
   if (box.isEmpty()) box.set(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(1, 1, 1));
   const center = box.getCenter(new THREE.Vector3());
@@ -590,6 +969,7 @@ function applyField(prop, i, input) {
   const v = parseNumber(input.value);
   if (isNaN(v)) { updatePanel(); toast('Número no válido'); return; }
   const axis = 'xyz'[i];
+  if (prop === 'epos') { moveSelectionCenter(axis, v); return; }
   if (prop === 'pos') selected.position[axis] = v;
   if (prop === 'rot') selected.rotation[axis] = THREE.MathUtils.degToRad(v);
   if (prop === 'size') {
@@ -602,11 +982,13 @@ function applyField(prop, i, input) {
 
 function updatePanel() {
   const has = !!selected;
+  const set = (input, val) => { if (document.activeElement !== input) input.value = val; };
   $('#noSel').classList.toggle('hidden', has);
-  $('#props').classList.toggle('hidden', !has);
+  $('#props').classList.toggle('hidden', !has || edit.on);
+  $('#editProps').classList.toggle('hidden', !edit.on);
+  if (edit.on) { updateEditPanel(set); return; }
   if (!has) return;
   const m = selected, u = m.userData;
-  const set = (input, val) => { if (document.activeElement !== input) input.value = val; };
   ['x', 'y', 'z'].forEach((a, i) => {
     set(fields.pos[i], fmt(m.position[a]));
     set(fields.rot[i], fmt(THREE.MathUtils.radToDeg(m.rotation[a]), 2));
@@ -617,7 +999,7 @@ function updatePanel() {
   if (u.type === 'plano') fields.size[2].value = '0';
   set($('#pName'), u.name);
   $('#pColor').value = u.color;
-  $('#segRow').classList.toggle('hidden', !u.seg);
+  $('#segRow').classList.toggle('hidden', !u.seg || u.edited);
   if (u.seg) set($('#pSeg'), u.seg);
 }
 
@@ -656,8 +1038,9 @@ $('#pSeg').addEventListener('change', (e) => {
   if (!(v >= 3 && v <= 128)) { updatePanel(); toast('Entre 3 y 128 lados'); return; }
   const m = selected;
   m.userData.seg = v;
+  m.userData.poly = makePoly(m.userData.type, v);
   m.geometry.dispose();
-  m.geometry = makeGeometry(m.userData.type, v);
+  m.geometry = buildGeometry(m.userData.poly, CREASE_ANGLE);
   applyStyle(m);
   commit();
 });
@@ -707,7 +1090,9 @@ function renderList() {
 function updateButtons() {
   $('#btnUndo').disabled = history.index <= 0;
   $('#btnRedo').disabled = history.index >= history.stack.length - 1;
-  for (const id of ['#btnDup', '#btnDel']) $(id).disabled = !selected;
+  for (const id of ['#btnDup', '#btnDel']) $(id).disabled = !selected || edit.on;
+  $('#btnEdit').disabled = !selected && !edit.on;
+  $('#btnEdit').classList.toggle('active', edit.on);
 }
 
 const addMenu = $('#addMenu');
@@ -733,6 +1118,10 @@ $('#btnSnap').addEventListener('click', () => {
   toast(modifiers.stepsLock ? 'Pasos fijos activados' : 'Movimiento libre');
   updateSnap();
 });
+$('#btnEdit').addEventListener('click', toggleEdit);
+$$('#elemModes [data-elem]').forEach((b) => b.addEventListener('click', () => setElemMode(b.dataset.elem)));
+$$('[data-modifier-key]').forEach((b) => b.addEventListener('click', () => toggleModifier(b.dataset.modifierKey)));
+$('#btnSelAll').addEventListener('click', selectAllToggle);
 $('#btnPanel').addEventListener('click', () => $('#panel').classList.toggle('closed'));
 $$('#tools [data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 $$('#viewModes button').forEach((b) => b.addEventListener('click', () => setViewMode(b.dataset.view)));
@@ -741,6 +1130,15 @@ $$('#viewModes button').forEach((b) => b.addEventListener('click', () => setView
 document.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
   const k = e.key.toLowerCase();
+  if (k === 'tab') { e.preventDefault(); toggleEdit(); return; }
+  if (edit.on && !e.metaKey && !e.ctrlKey) {
+    if (k === '1') { setElemMode('vert'); return; }
+    if (k === '2') { setElemMode('edge'); return; }
+    if (k === '3') { setElemMode('face'); return; }
+    if (k === 'a') { selectAllToggle(); return; }
+    if (k === 'escape') { setEditSelection(new Set()); return; }
+    if (k === 'delete' || k === 'backspace' || k === 'x') return; // borrar llega en la etapa 3
+  }
   if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if ((e.metaKey || e.ctrlKey) && k === 'd') { e.preventDefault(); duplicate(); return; }
   if (e.metaKey || e.ctrlKey) return;
@@ -796,4 +1194,4 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 
 // Para pruebas desde la consola
-window.modelador = { scene, camera, objects, select, addPrimitive, setViewMode, undo, redo, setMode, focusView };
+window.modelador = { scene, camera, objects, select, addPrimitive, setViewMode, undo, redo, setMode, focusView, edit, enterEdit, exitEdit, setElemMode };

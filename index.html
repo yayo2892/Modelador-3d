@@ -51,6 +51,8 @@
 
   <!-- Herramientas de transformación -->
   <nav id="tools">
+    <button id="btnEdit" class="tool" title="Modo edición: vértices, aristas y caras (Tab)"><span>◈</span>Editar</button>
+    <hr>
     <button data-mode="translate" class="tool active" title="Mover"><span>✥</span>Mover</button>
     <button data-mode="rotate" class="tool" title="Girar"><span>⟳</span>Girar</button>
     <button data-mode="scale" class="tool" title="Escalar"><span>⤡</span>Escalar</button>
@@ -85,7 +87,29 @@
         <div class="row"><input id="pSeg" class="num" type="text" inputmode="numeric"></div>
       </div>
     </div>
+    <div id="editProps" class="hidden">
+      <h3 class="first">Modo edición</h3>
+      <div id="editCount" class="hint"></div>
+      <h3>Centro de la selección <small>m, global</small></h3>
+      <div class="xyz" data-prop="epos"></div>
+      <div id="editLen" class="hint hidden"></div>
+      <p class="hint small">Toca un vértice, arista o cara para elegirlo. Con <b>＋ Añadir</b> o <b>− Quitar</b> pulsados, eliges varios. Mueve la selección con el gizmo.</p>
+    </div>
   </aside>
+
+  <!-- Barra del modo edición: qué eliges y cómo (añadir / quitar) -->
+  <div id="editBar">
+    <div class="seg" id="elemModes">
+      <button data-elem="vert" class="active" title="Vértices (1)"><i class="ico-v"></i>Vértices</button>
+      <button data-elem="edge" title="Aristas (2)"><i class="ico-e"></i>Aristas</button>
+      <button data-elem="face" title="Caras (3)"><i class="ico-f"></i>Caras</button>
+    </div>
+    <div class="seg" id="selMods">
+      <button data-modifier-key="shift" title="Mientras esté pulsado, tocar añade a la selección">＋ Añadir</button>
+      <button data-modifier-key="ctrl" title="Mientras esté pulsado, tocar quita de la selección">− Quitar</button>
+      <button id="btnSelAll" title="Elegir todo o nada (A)">Todo</button>
+    </div>
+  </div>
 
   <div id="toast"></div>
   <div id="snapBadge"></div>
