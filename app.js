@@ -83,14 +83,38 @@ orbit.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 orbit.update();
 
 // --- Ajuste por pasos ---------------------------------------------------
-// Mientras arrastras el gizmo (con el Pencil o un dedo), si apoyas OTRO dedo
-// en la pantalla, el movimiento va por pasos fijos. Con teclado: Shift o Ctrl.
+// Mientras arrastras el gizmo, el movimiento va por pasos fijos si:
+//  - apoyas OTRO dedo en la pantalla, o
+//  - mantienes Shift o Ctrl en un teclado, o
+//  - tienes activado el botón "Pasos" de la barra izquierda.
 const SNAP = { translate: 0.1, rotate: 5, scale: 0.1 }; // metros, grados, veces
-const downPointers = new Set();
 let dragPointer = null;
+let dragPointerType = null;
 let lastDown = null;
-let keySnap = false;
+let lastDownType = null;
 let snapping = false;
+
+// Estado de los modificadores, en un solo sitio. Más adelante el panel
+// flotante de Shift/Ctrl/Alt leerá y escribirá aquí.
+const modifiers = {
+  pointers: new Set(), // punteros apoyados que cuentan como "dedo modificador"
+  touchFingers: 0,     // dedos según los eventos touch de Safari (respaldo)
+  keys: false,         // Shift o Ctrl del teclado
+  stepsLock: false,    // botón "Pasos" activado
+};
+
+// Los botones del futuro panel de atajos llevarán data-modifier-key:
+// tocarlos NO cuenta como "dedo apoyado".
+function countsAsFinger(target) {
+  return !(target instanceof Element && target.closest('[data-modifier-key]'));
+}
+
+function fingerHeld() {
+  for (const id of modifiers.pointers) if (id !== dragPointer) return true;
+  // Respaldo: si arrastras con el Pencil, cualquier dedo que Safari reporte
+  // por eventos touch cuenta (el Pencil va aparte como "stylus").
+  return dragPointerType === 'pen' && modifiers.touchFingers > 0;
+}
 
 // El gizmo solo hace caso al puntero que empezó el arrastre: el dedo que
 // sirve de "modificador" no lo mueve ni lo suelta.
@@ -106,8 +130,9 @@ gizmo._onPointerUp = (e) => { if (gizmo.dragging && e.pointerId !== dragPointer)
 gizmo.connect(renderer.domElement);
 
 addEventListener('pointerdown', (e) => {
-  downPointers.add(e.pointerId);
+  if (countsAsFinger(e.target) || e.pointerType === 'pen') modifiers.pointers.add(e.pointerId);
   lastDown = e.pointerId;
+  lastDownType = e.pointerType;
   lastDownXY = [e.clientX, e.clientY];
   updateSnap();
 }, true);
@@ -141,15 +166,23 @@ function showScaleTip(f, x, y) {
   tip.classList.add('show');
 }
 for (const ev of ['pointerup', 'pointercancel']) {
-  addEventListener(ev, (e) => { downPointers.delete(e.pointerId); updateSnap(); }, true);
+  addEventListener(ev, (e) => { modifiers.pointers.delete(e.pointerId); updateSnap(); }, true);
 }
-addEventListener('keydown', (e) => { if (e.key === 'Shift' || e.key === 'Control') { keySnap = true; updateSnap(); } });
-addEventListener('keyup', (e) => { if (e.key === 'Shift' || e.key === 'Control') { keySnap = false; updateSnap(); } });
-addEventListener('blur', () => { keySnap = false; downPointers.clear(); updateSnap(); });
+for (const ev of ['touchstart', 'touchend', 'touchcancel']) {
+  addEventListener(ev, (e) => {
+    modifiers.touchFingers = [...e.touches]
+      .filter((t) => t.touchType !== 'stylus' && countsAsFinger(t.target)).length;
+    updateSnap();
+  }, { capture: true, passive: true });
+}
+addEventListener('keydown', (e) => { if (e.key === 'Shift' || e.key === 'Control') { modifiers.keys = true; updateSnap(); } });
+addEventListener('keyup', (e) => { if (e.key === 'Shift' || e.key === 'Control') { modifiers.keys = false; updateSnap(); } });
+addEventListener('blur', () => {
+  modifiers.keys = false; modifiers.pointers.clear(); modifiers.touchFingers = 0; updateSnap();
+});
 
 function updateSnap() {
-  const otherFinger = [...downPointers].some((id) => id !== dragPointer);
-  const on = gizmo.dragging && (otherFinger || keySnap);
+  const on = gizmo.dragging && (fingerHeld() || modifiers.keys || modifiers.stepsLock);
   if (on === snapping) return;
   snapping = on;
   gizmo.setTranslationSnap(on ? SNAP.translate : null);
@@ -163,6 +196,7 @@ function updateSnap() {
 gizmo.addEventListener('dragging-changed', (e) => {
   orbit.enabled = !e.value;
   dragPointer = e.value ? lastDown : null;
+  dragPointerType = e.value ? lastDownType : null;
   if (e.value && gizmo.mode === 'scale' && gizmo.axis === 'XYZ') startUniformScale();
   if (!e.value) { uniformScale = null; $('#scaleTip').classList.remove('show'); }
   updateSnap();
@@ -693,6 +727,12 @@ $('#btnDup').addEventListener('click', duplicate);
 $('#btnDel').addEventListener('click', deleteSelected);
 $('#btnFocus').addEventListener('click', focusView);
 $('#btnSpace').addEventListener('click', toggleSpace);
+$('#btnSnap').addEventListener('click', () => {
+  modifiers.stepsLock = !modifiers.stepsLock;
+  $('#btnSnap').classList.toggle('active', modifiers.stepsLock);
+  toast(modifiers.stepsLock ? 'Pasos fijos activados' : 'Movimiento libre');
+  updateSnap();
+});
 $('#btnPanel').addEventListener('click', () => $('#panel').classList.toggle('closed'));
 $$('#tools [data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 $$('#viewModes button').forEach((b) => b.addEventListener('click', () => setViewMode(b.dataset.view)));
