@@ -179,3 +179,29 @@ input:disabled { opacity: 0.35; }
   opacity: 0; pointer-events: none;
 }
 #scaleTip.show { opacity: 1; }
+
+/* Modo edición */
+#editBar {
+  position: fixed; z-index: 15; left: 50%; bottom: calc(16px + var(--safe-bottom)); transform: translateX(-50%);
+  display: none; gap: 10px; align-items: center;
+}
+body.editing #editBar { display: flex; }
+body.editing #toast { bottom: calc(84px + var(--safe-bottom)); }
+#editBar .seg { display: flex; }
+#editBar .seg button { height: 44px; padding: 0 14px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+#selMods button.active { background: var(--accent); color: #fff; }
+#elemModes button.active { background: #ff9a2e; color: #1b1d22; font-weight: 600; }
+#elemModes i { display: inline-block; width: 14px; height: 14px; position: relative; }
+.ico-v { border: 0; }
+.ico-v::after { content: ''; position: absolute; left: 4px; top: 4px; width: 6px; height: 6px; background: currentColor; }
+.ico-e::after { content: ''; position: absolute; left: -1px; top: 6px; width: 16px; height: 2px; background: currentColor; transform: rotate(-35deg); }
+.ico-f { border: 2px solid currentColor; border-radius: 2px; background: color-mix(in srgb, currentColor 35%, transparent); }
+body.editing #btnEdit { background: #ff9a2e; color: #1b1d22; }
+body.editing #btnEdit span { color: #1b1d22; }
+#editLen { margin-top: 8px; }
+.hint.small { font-size: 13px; margin: 12px 0 0; }
+@media (max-width: 700px) {
+  #editBar { flex-direction: column; gap: 6px; }
+  #editBar .seg button { padding: 0 10px; }
+  body.editing #toast { bottom: calc(140px + var(--safe-bottom)); }
+}
